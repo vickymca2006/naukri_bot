@@ -187,7 +187,7 @@ def automate_naukri():
             page.click("button[type='submit']:has-text('Login')")
 
             # Wait for login redirect to complete
-            page.wait_for_url("**/mnjuser/homepage**", timeout=30000)
+            page.wait_for_url("**/mnjuser/homepage**", timeout=60000)
             print("Logged in successfully.", flush=True)
 
             # 2. Search for jobs
