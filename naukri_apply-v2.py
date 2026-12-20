@@ -185,7 +185,7 @@ def automate_naukri():
             page.fill("input#usernameField, input[placeholder*='Email ID']", Username)
             page.fill("input#passwordField, input[type='password']", password)
             page.click("button[type='submit']:has-text('Login')")
-
+            print(password, flush=True)
             # Wait for login redirect to complete
             page.wait_for_url("**/mnjuser/homepage**", timeout=60000)
             print("Logged in successfully.", flush=True)
