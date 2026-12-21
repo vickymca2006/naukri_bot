@@ -110,7 +110,9 @@ def handle_naukri_chatbot(job_page) -> bool:
                     try:
                         # 1. Click the visible label tied to this radio
                         if radio_id:
-                            chatbot_drawer.locator(f"label[for='{radio_id}']").first.scroll_into_view_if_needed.click(timeout=3000)
+                            label_loc = chatbot_drawer.locator(f"label[for='{radio_id}']").first
+                            label_loc.scroll_into_view_if_needed()
+                            label_loc.click(timeout=3000)
                         else:
                             raise Exception("no id")
                     except Exception:
@@ -159,123 +161,48 @@ def handle_naukri_chatbot(job_page) -> bool:
     return True
 
 
-
-def wait_for_first_visible(page, selectors, description, timeout_ms=20000):
-    """Return the first visible, enabled locator from a list of selector fallbacks."""
-    deadline = time.monotonic() + timeout_ms / 1000
-
-    while time.monotonic() < deadline:
-        for selector in selectors:
-            candidate = page.locator(selector).first
-            try:
-                if candidate.count() > 0 and candidate.is_visible() and candidate.is_enabled():
-                    print(f"Found {description} using selector: {selector}", flush=True)
-                    return candidate
-            except Exception:
-                # The page may still be rendering or navigating; retry until timeout.
-                pass
-        page.wait_for_timeout(300)
-
-    # Capture diagnostics without exposing login credentials.
-    try:
-        page.screenshot(path="naukri_login_debug.png", full_page=True)
-        screenshot_note = " Screenshot saved as naukri_login_debug.png."
-    except Exception:
-        screenshot_note = ""
-
-    try:
-        body_text = page.locator("body").inner_text(timeout=3000).strip().replace("\n", " ")[:700]
-    except Exception:
-        body_text = "<could not read page text>"
-
-    raise RuntimeError(
-        f"Could not find a visible {description} within {timeout_ms} ms. "
-        f"Current URL: {page.url}; page title: {page.title()}; "
-        f"visible page text: {body_text!r}.{screenshot_note} "
-        "The page may have redirected to a different login layout, displayed a verification page, "
-        "or failed to load the login form."
-    )
-
-
 def automate_naukri():
     load_dotenv("config.env")
-    Username = os.getenv("Username_")
-    password = os.getenv("NAUKRI_PASSWORD")
     search_keyword = os.getenv("NAUKRI_JOB_KEYWORD")
     search_location = os.getenv("NAUKRI_JOB_LOCATION")
     max_applications = int(os.getenv("NAUKRI_MAX_APPS", "10"))
-    freshness = os.getenv("NAUKRI_FRESHNESS", "").strip()
-    if not Username or not password:
-        raise ValueError("Please set Username_ and NAUKRI_PASSWORD environment variables.")
+
+    if not os.path.exists("naukri_state.json"):
+        raise FileNotFoundError("naukri_state.json not found. Run save_session.py first.")
 
     with sync_playwright() as p:
-        # Render runs without a desktop display, so launch Chromium headlessly
         browser = p.chromium.launch(
             headless=True,
             args=["--no-sandbox", "--disable-dev-shm-usage"]
         )
-        context = browser.new_context(viewport={"width": 1280, "height": 800})
+        context = browser.new_context(
+            viewport={"width": 1280, "height": 800},
+            storage_state="naukri_state.json",
+        )
         page = context.new_page()
 
         try:
-            # 1. Navigate to Naukri and log in
-            print("Opening Naukri.com...", flush=True)
+            # 1. Open the home page with the saved login session
+            print("Opening Naukri.com with saved session...", flush=True)
             response = page.goto(
-                "https://www.naukri.com/nlogin/login",
+                "https://www.naukri.com/mnjuser/homepage",
                 wait_until="domcontentloaded",
                 timeout=60000
             )
             print(
-                f"Login page response: {response.status if response else 'no response'}; "
+                f"Response: {response.status if response else 'no response'}; "
                 f"URL: {page.url}; title: {page.title()}",
                 flush=True
             )
 
-            # Naukri can serve more than one login form layout. Try the known
-            # current/legacy field identifiers rather than relying on one placeholder.
-            username_field = wait_for_first_visible(
-                page,
-                [
-                    "input#usernameField",
-                    "input#emailTxt",
-                    "input[name='USERNAME']",
-                    "input[autocomplete='username']",
-                    "input[placeholder*='Email']",
-                    "input[placeholder*='email']",
-                    "input[type='email']",
-                    "input[name='email']",
-                    "input[name='username']",
-                ],
-                "Naukri username/email field"
-            )
-            username_field.fill(Username)
-
-            password_field = wait_for_first_visible(
-                page,
-                [
-                    "input#passwordField",
-                    "input#pwd1",
-                    "input[name='PASSWORD']",
-                    "input[type='password']",
-                ],
-                "Naukri password field"
-            )
-            password_field.fill(password)
-
-            login_button = wait_for_first_visible(
-                page,
-                [
-                    "button[type='submit']",
-                    "input[type='submit']",
-                    "button:has-text('Login')",
-                    "button:has-text('Sign in')",
-                ],
-                "Naukri login button"
-            )
-            login_button.click()
-            # Wait for login redirect to complete
-            page.wait_for_url("**/mnjuser/homepage**", timeout=60000)
-            print("Logged in successfully.", flush=True)
+            if "mnjuser/homepage" not in page.url:
+                page.screenshot(path="naukri_session_debug.png", full_page=True)
+                raise RuntimeError(
+                    "Saved session did not work, the login page or a block page opened. "
+                    "Screenshot saved as naukri_session_debug.png. "
+                    "Run save_session.py again to refresh the session."
+                )
+            print("Logged in using saved session.", flush=True)
 
             # 2. Search for jobs
             print(f"Searching for '{search_keyword}' in '{search_location}'...", flush=True)
@@ -294,6 +221,7 @@ def automate_naukri():
                 time.sleep(1)
             except Exception as e:
                 print(f"Freshness filter not found: {e}")
+
             # 3. Loop through all result pages and apply
             applied_count = 0
             page_num = 1
