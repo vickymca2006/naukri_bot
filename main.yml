@@ -1,0 +1,56 @@
+name: Naukri Auto Apply
+
+on:
+  schedule:
+    # 7:30 PM IST = 14:00 UTC (runs daily)
+    - cron: '0 14 * * *'
+  workflow_dispatch: # Allows manual runs from the Actions tab
+
+concurrency:
+  group: naukri-bot
+  cancel-in-progress: false
+
+jobs:
+  run-naukri-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Verify required files exist
+        run: |
+          test -f naukri_apply-v2.py || (echo "ERROR: naukri_apply-v2.py not found" && exit 1)
+
+      - name: Write saved login session
+        env:
+          NAUKRI_STATE: ${{ secrets.NAUKRI_STATE }}
+        run: |
+          test -n "$NAUKRI_STATE" || (echo "ERROR: NAUKRI_STATE secret is empty" && exit 1)
+          printf '%s' "$NAUKRI_STATE" > naukri_state.json
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright python-dotenv
+
+      - name: Install Playwright Chromium and system deps
+        run: playwright install --with-deps chromium
+
+      - name: Run naukri_apply-v2.py
+        env:
+          NAUKRI_JOB_KEYWORD: ${{ secrets.NAUKRI_JOB_KEYWORD }}
+          NAUKRI_JOB_LOCATION: ${{ secrets.NAUKRI_JOB_LOCATION }}
+          NAUKRI_MAX_APPS: ${{ secrets.NAUKRI_MAX_APPS }}
+          NAUKRI_FRESHNESS: ${{ secrets.NAUKRI_FRESHNESS }}
+        run: python naukri_apply-v2.py
+
+      - name: Show debug screenshot if the session failed
+        if: failure()
+        run: ls -la *.png || true
