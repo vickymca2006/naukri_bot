@@ -173,7 +173,7 @@ def automate_naukri():
 
     with sync_playwright() as p:
         # Launch visible browser so CAPTCHAs or 2FA can be handled if triggered
-        browser = playwright.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
         context = browser.new_context(viewport={"width": 1280, "height": 800})
         page = context.new_page()
 
