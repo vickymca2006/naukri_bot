@@ -159,6 +159,44 @@ def handle_naukri_chatbot(job_page) -> bool:
     return True
 
 
+
+def wait_for_first_visible(page, selectors, description, timeout_ms=20000):
+    """Return the first visible, enabled locator from a list of selector fallbacks."""
+    deadline = time.monotonic() + timeout_ms / 1000
+
+    while time.monotonic() < deadline:
+        for selector in selectors:
+            candidate = page.locator(selector).first
+            try:
+                if candidate.count() > 0 and candidate.is_visible() and candidate.is_enabled():
+                    print(f"Found {description} using selector: {selector}", flush=True)
+                    return candidate
+            except Exception:
+                # The page may still be rendering or navigating; retry until timeout.
+                pass
+        page.wait_for_timeout(300)
+
+    # Capture diagnostics without exposing login credentials.
+    try:
+        page.screenshot(path="naukri_login_debug.png", full_page=True)
+        screenshot_note = " Screenshot saved as naukri_login_debug.png."
+    except Exception:
+        screenshot_note = ""
+
+    try:
+        body_text = page.locator("body").inner_text(timeout=3000).strip().replace("\n", " ")[:700]
+    except Exception:
+        body_text = "<could not read page text>"
+
+    raise RuntimeError(
+        f"Could not find a visible {description} within {timeout_ms} ms. "
+        f"Current URL: {page.url}; page title: {page.title()}; "
+        f"visible page text: {body_text!r}.{screenshot_note} "
+        "The page may have redirected to a different login layout, displayed a verification page, "
+        "or failed to load the login form."
+    )
+
+
 def automate_naukri():
     load_dotenv("config.env")
     Username = os.getenv("Username_")
@@ -166,26 +204,75 @@ def automate_naukri():
     search_keyword = os.getenv("NAUKRI_JOB_KEYWORD")
     search_location = os.getenv("NAUKRI_JOB_LOCATION")
     max_applications = int(os.getenv("NAUKRI_MAX_APPS", "10"))
-    freshness = os.getenv("NAUKRI_FRESHNESS").strip()
-    print(Username, flush=True)
+    freshness = os.getenv("NAUKRI_FRESHNESS", "").strip()
     if not Username or not password:
         raise ValueError("Please set Username_ and NAUKRI_PASSWORD environment variables.")
 
     with sync_playwright() as p:
-        # Launch visible browser so CAPTCHAs or 2FA can be handled if triggered
-        browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        # Render runs without a desktop display, so launch Chromium headlessly
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--no-sandbox", "--disable-dev-shm-usage"]
+        )
         context = browser.new_context(viewport={"width": 1280, "height": 800})
         page = context.new_page()
 
         try:
             # 1. Navigate to Naukri and log in
             print("Opening Naukri.com...", flush=True)
-            page.goto("https://www.naukri.com/nlogin/login", wait_until="domcontentloaded")
+            response = page.goto(
+                "https://www.naukri.com/nlogin/login",
+                wait_until="domcontentloaded",
+                timeout=60000
+            )
+            print(
+                f"Login page response: {response.status if response else 'no response'}; "
+                f"URL: {page.url}; title: {page.title()}",
+                flush=True
+            )
 
-            page.fill("input#usernameField, input[placeholder*='Email ID']", Username)
-            page.fill("input#passwordField, input[type='password']", password)
-            page.click("button[type='submit']:has-text('Login')")
-            print(password, flush=True)
+            # Naukri can serve more than one login form layout. Try the known
+            # current/legacy field identifiers rather than relying on one placeholder.
+            username_field = wait_for_first_visible(
+                page,
+                [
+                    "input#usernameField",
+                    "input#emailTxt",
+                    "input[name='USERNAME']",
+                    "input[autocomplete='username']",
+                    "input[placeholder*='Email']",
+                    "input[placeholder*='email']",
+                    "input[type='email']",
+                    "input[name='email']",
+                    "input[name='username']",
+                ],
+                "Naukri username/email field"
+            )
+            username_field.fill(Username)
+
+            password_field = wait_for_first_visible(
+                page,
+                [
+                    "input#passwordField",
+                    "input#pwd1",
+                    "input[name='PASSWORD']",
+                    "input[type='password']",
+                ],
+                "Naukri password field"
+            )
+            password_field.fill(password)
+
+            login_button = wait_for_first_visible(
+                page,
+                [
+                    "button[type='submit']",
+                    "input[type='submit']",
+                    "button:has-text('Login')",
+                    "button:has-text('Sign in')",
+                ],
+                "Naukri login button"
+            )
+            login_button.click()
             # Wait for login redirect to complete
             page.wait_for_url("**/mnjuser/homepage**", timeout=60000)
             print("Logged in successfully.", flush=True)
